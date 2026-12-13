@@ -1,5 +1,98 @@
 # TRYNA Backend
 
+## 로컬 전체 서버 실행 (Docker)
+
+Docker Desktop과 Docker Compose v2가 필요합니다. Java/Python은 컨테이너에 포함됩니다.
+`backend`, `brain`, `graph-db` 레포를 같은 상위 폴더에 내려받으세요.
+
+```text
+tryna/
+├── backend/
+├── brain/
+└── graph-db/
+```
+
+backend 폴더에서 `local.env.example`을 `.env.local`로 복사하고 개발용
+`UPSTAGE_API_KEY`를 입력합니다. Windows PowerShell에서는
+`Copy-Item local.env.example .env.local`, macOS에서는 아래 명령을 사용합니다.
+
+```bash
+cp local.env.example .env.local
+bash run-local.sh
+```
+
+Windows PowerShell에서는 `./run-local.ps1`을 실행합니다. PowerShell 실행 절차는
+추가했지만 실제 Windows PC 검증은 아직 하지 않았습니다. 레포 경로가 다르면
+`.env.local`의 `BRAIN_PATH`, `GRAPH_DB_PATH`를 변경하세요. 최초 빌드는 OCR을 포함한 Python 의존성 때문에
+시간과 디스크 공간이 필요합니다. Brain은 `linux/amd64`로 실행하므로 Apple Silicon에서는
+Docker Desktop의 amd64 에뮬레이션 지원이 필요합니다.
+
+| 서비스 | 로컬 주소 |
+| --- | --- |
+| Spring API | http://localhost:8080 |
+| Spring 연결 상태 | http://localhost:8080/health |
+| Brain API 문서 | http://localhost:8001/docs |
+| Brain 연결 상태 | http://localhost:8001/api/v1/health |
+| Neo4j Browser | http://localhost:7474 |
+| PostgreSQL | localhost:15432 |
+| Valkey | localhost:16379 |
+
+포트 충돌 시 `.env.local`의 해당 포트를 변경합니다. 내부 서비스 주소는 변경하지 않아도 됩니다.
+프론트 API 주소는 Spring 주소로 지정하고, 기존 토큰을 삭제한 뒤 로컬 비회원 시작을 진행합니다.
+Spring과 Brain은 같은 내부 인증키 및 Valkey를 사용합니다. Brain의 기존 `.env`는
+이 Compose 실행에서 읽지 않습니다. 필요한 값은 backend의 `.env.local`에 설정하세요.
+
+실행 스크립트는 이미지를 빌드하고 DB를 시작한 뒤 그래프 초기화까지 수행합니다.
+초기화 순서는 팀프로젝트 → 여행 → 놀기 → 학업 → 업무 → 경조사입니다.
+최초 실행은 활성 지식 노드 121개에 대해 Upstage passage 임베딩을 생성하고
+4096차원 cosine 벡터 인덱스 4개를 구성합니다. API 사용량이 발생합니다.
+전송 대상은 지식베이스의 `embeddingText`입니다. 실제 추천 시에는 입력한 일정도 전송됩니다.
+Health의 `UP`은 연결 상태이며 실제 추천 검증은 아래 별도 명령으로 수행합니다.
+외부 AI는 인터넷과 유효한 개발용 Upstage 키가 필요합니다.
+
+Seed는 파일 해시를 기록해 변경 없는 파일을 건너뜁니다. 적용된 seed 파일이 바뀌면
+기존 데이터를 보호하기 위해 중단하므로 별도 migration이 필요합니다.
+임베딩은 원문·모델·profile·차원이 동일하면 재생성하지 않으며 중단 후 재실행할 수 있습니다.
+원본 Cypher 파일은 읽기 전용으로 마운트하며 수정하지 않습니다.
+기존 벡터 인덱스의 설정이 다를 때는 자동 삭제하지 않고 오류로 안내합니다.
+초기화를 동시에 여러 번 실행하지 마세요.
+
+```bash
+# 그래프 초기화만 실행 (최초 실행은 외부 API 호출)
+docker compose --env-file .env.local -f compose.local.yaml run --rm graph-init
+# 그래프 적재만 실행 (외부 API 호출 없음)
+docker compose --env-file .env.local -f compose.local.yaml run --rm graph-init --seed-only
+# 기본 API 검증 (외부 API 호출 없음)
+docker compose --env-file .env.local -f compose.local.yaml run --rm verify-local
+# 실제 추천 생성 → 일정·할 일 저장/재조회 (외부 API 사용량 발생)
+docker compose --env-file .env.local -f compose.local.yaml run --rm verify-local --ai
+```
+
+검증 도구는 전용 비회원과 `[로컬 검증] 팀플 회의` 일정을 로컬 DB에 저장합니다.
+추천 문구와 개수는 모델 응답에 따라 달라질 수 있습니다.
+서버 재시작 후 검증 결과에 출력된 ID로 데이터 유지를 확인할 수 있습니다.
+
+```bash
+docker compose --env-file .env.local -f compose.local.yaml run --rm verify-local --check-event EVENT_ID
+```
+
+OCR 일정 추출을 사용할 때는 `GEMINI_API_KEY`도 설정해야 합니다.
+구글 로그인·푸시 알림에 필요한 운영 인증 정보는 포함하지 않습니다.
+
+```bash
+# 상태 및 로그
+docker compose --env-file .env.local -f compose.local.yaml ps
+docker compose --env-file .env.local -f compose.local.yaml logs --tail=100 backend brain
+# 종료 (PostgreSQL/Neo4j 데이터 보관)
+docker compose --env-file .env.local -f compose.local.yaml stop
+# 재실행
+docker compose --env-file .env.local -f compose.local.yaml up -d --wait --wait-timeout 300
+```
+
+`.env.local`은 Git에 포함하지 않습니다. Neo4j 비밀번호는 최초 볼륨 생성 시 적용되므로
+기존 데이터가 있는 상태에서 환경변수만 바꾸면 인증이 실패할 수 있습니다.
+데이터가 필요한 경우 `down -v`를 사용하지 마세요.
+
 > 짧은 일정 속 맥락을 이해하고, 실제로 필요한 할 일을 제안하는 관계 기반
 > 일정 관리 서비스
 
