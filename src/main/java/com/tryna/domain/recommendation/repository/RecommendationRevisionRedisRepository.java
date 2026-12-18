@@ -31,7 +31,12 @@ public class RecommendationRevisionRedisRepository {
     private final StringRedisTemplate redisTemplate;
 
     public boolean isLatest(long userId, String tempEventId, int draftRevision) {
-        String current = redisTemplate.opsForValue().get(RecommendationRedisKey.latestRevision(userId, tempEventId));
+        return isLatest(RecommendationRedisKey.latestRevision(userId, tempEventId), draftRevision)
+                && isLatest(RecommendationRedisKey.legacyLatestRevision(tempEventId), draftRevision);
+    }
+
+    private boolean isLatest(String key, int draftRevision) {
+        String current = redisTemplate.opsForValue().get(key);
         return current == null || draftRevision >= Integer.parseInt(current);
     }
 
@@ -41,7 +46,14 @@ public class RecommendationRevisionRedisRepository {
             Integer draftRevision
     ) {
         String key = RecommendationRedisKey.latestRevision(userId, tempEventId);
+        // V1/V3 혼재 운영 및 롤백 동안 기존 revision 값도 단조 증가시킨다.
+        // 과거 키에는 사용자 정보가 없어 이전 API 종료 전까지 호환성을 유지한다.
+        return isLatest(key, draftRevision)
+                && saveIfLatest(RecommendationRedisKey.legacyLatestRevision(tempEventId), draftRevision)
+                && saveIfLatest(key, draftRevision);
+    }
 
+    private boolean saveIfLatest(String key, Integer draftRevision) {
         Long result = redisTemplate.execute(
                 SAVE_IF_LATEST_SCRIPT,
                 List.of(key),

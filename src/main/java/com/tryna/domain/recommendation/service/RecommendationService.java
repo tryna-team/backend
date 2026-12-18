@@ -245,6 +245,10 @@ public class RecommendationService {
                 userId, request.tempEventId(), request.draftRevision()
         );
         String originalText = request.originalText();
+        if (snapshot != null && StringUtils.hasText(originalText)
+                && !Objects.equals(originalText, snapshot.originalText())) {
+            snapshot = null;
+        }
         if (!StringUtils.hasText(originalText) && snapshot != null) {
             originalText = snapshot.originalText();
         }

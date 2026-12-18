@@ -6,6 +6,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
+from uuid import UUID
 
 BASE = os.environ.get('BACKEND_URL', 'http://backend:8080')
 
@@ -52,7 +53,8 @@ def main():
         return
     payload = {
         'tempEventId': preview['tempEventId'], 'draftRevision': 1,
-        'eventTitle': title, 'sourceType': 'USER_NATURAL_LANGUAGE',
+        'originalText': title,
+        'eventTitle': preview['eventTitle'], 'sourceType': 'USER_NATURAL_LANGUAGE',
         'startDateCandidate': preview['startDate'], 'startTimeCandidate': preview['startTime'],
         'startDateSource': preview['dateSource'], 'embeddingWords': preview['toEmbedding'],
     }
@@ -60,6 +62,9 @@ def main():
     if result.get('suggestionStatus') != 'READY' or not result.get('suggestions') or result.get('errorCode'):
         raise RuntimeError(f'실제 추천 검증 실패: {result}')
     suggestions = result['suggestions']
+    candidate_ids = {UUID(suggestion['candidateId']) for suggestion in suggestions}
+    if len(suggestions) > 4 or len(candidate_ids) != len(suggestions):
+        raise RuntimeError('V3 추천 후보 식별자 또는 개수 검증 실패')
     print('PASS: real AI recommendations: ' + json.dumps(suggestions, ensure_ascii=False), flush=True)
     day = preview['startDate']
     items, feedback = [], []
@@ -86,7 +91,7 @@ def main():
     fetched = call(f'/api/v1/events/{event_id}/action-items?occurrenceDate={day}', token=token)
     if sorted(i['title'] for i in fetched['items']) != sorted(i['title'] for i in items):
         raise RuntimeError('저장된 추천 항목 재조회 결과 불일치')
-    print(f'PASS: event and {len(items)} recommendations saved/retrieved; eventId={event_id}', flush=True)
+    print(f'PASS: event and {len(items)} action items saved/retrieved; eventId={event_id}', flush=True)
 
 
 if __name__ == '__main__':

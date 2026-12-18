@@ -4,6 +4,7 @@ import com.tryna.domain.action.enums.ItemType;
 import com.tryna.domain.event.enums.DateSource;
 import com.tryna.domain.event.enums.SourceType;
 import com.tryna.domain.recommendation.enums.SuggestionStatus;
+import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -56,6 +57,7 @@ public class RecommendationDTO {
 
     @Builder
     public record SuggestionItem(
+            @Schema(description = "기존 추천 규칙 코드. Brain V3 응답에는 규칙 ID가 없어 null입니다.")
             String sourceCode,
             String displayText,
             ItemType itemType,
@@ -67,6 +69,7 @@ public class RecommendationDTO {
             String defaultTiming,
             Integer selectionRank,
             String parentTempEventId,
+            @Schema(description = "Brain V3 추천 실행 내 항목 UUID")
             UUID candidateId,
             String source,
             Activity activity

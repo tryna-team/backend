@@ -46,8 +46,7 @@ public class EventParseService {
 
             validateResponseDraftRevision(canonicalRequest, body);
             validateResponseTempEventId(canonicalRequest, body);
-            previewRepository.save(userId, canonicalRequest.eventTitle(), body);
-            return body;
+            return previewRepository.saveOrGet(userId, canonicalRequest, body);
         } catch (RestClientException e) {
             log.warn("Brain event preview API request failed. path={}", EVENT_PREVIEW_PATH, e);
             throw new BusinessException(EventErrorCode.C102_EVENT_PARSE_500);
