@@ -7,7 +7,7 @@ public final class RecommendationRedisKey {
     private RecommendationRedisKey() {
     }
 
-    public static String latestRevision(String tempEventId) {
-        return LATEST_REVISION_PREFIX + tempEventId;
+    public static String latestRevision(long userId, String tempEventId) {
+        return LATEST_REVISION_PREFIX + userId + ":" + tempEventId;
     }
 }

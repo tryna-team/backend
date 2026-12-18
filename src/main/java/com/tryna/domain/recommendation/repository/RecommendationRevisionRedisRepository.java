@@ -30,11 +30,17 @@ public class RecommendationRevisionRedisRepository {
 
     private final StringRedisTemplate redisTemplate;
 
+    public boolean isLatest(long userId, String tempEventId, int draftRevision) {
+        String current = redisTemplate.opsForValue().get(RecommendationRedisKey.latestRevision(userId, tempEventId));
+        return current == null || draftRevision >= Integer.parseInt(current);
+    }
+
     public boolean saveIfLatest(
+            long userId,
             String tempEventId,
             Integer draftRevision
     ) {
-        String key = RecommendationRedisKey.latestRevision(tempEventId);
+        String key = RecommendationRedisKey.latestRevision(userId, tempEventId);
 
         Long result = redisTemplate.execute(
                 SAVE_IF_LATEST_SCRIPT,

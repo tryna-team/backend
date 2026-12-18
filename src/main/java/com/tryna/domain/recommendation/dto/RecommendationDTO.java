@@ -4,13 +4,16 @@ import com.tryna.domain.action.enums.ItemType;
 import com.tryna.domain.event.enums.DateSource;
 import com.tryna.domain.event.enums.SourceType;
 import com.tryna.domain.recommendation.enums.SuggestionStatus;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import lombok.Builder;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.util.List;
+import java.util.UUID;
 
 public class RecommendationDTO {
 
@@ -18,6 +21,7 @@ public class RecommendationDTO {
             @NotBlank(message = "임시 이벤트 ID는 필수입니다.")
             String tempEventId,
             @NotNull(message = "초안 리비전은 필수입니다.")
+            @Min(value = 0, message = "초안 리비전은 0 이상이어야 합니다.")
             Integer draftRevision,
             @NotBlank(message = "이벤트 제목은 필수입니다.")
             String eventTitle,
@@ -31,7 +35,10 @@ public class RecommendationDTO {
             DateSource startDateSource,
             String placeCandidate,
             String description,
-            List<String> embeddingWords
+            List<String> embeddingWords,
+            Boolean isAllDay,
+            String originalText,
+            String requestId
     ) {}
 
     @Builder
@@ -41,7 +48,10 @@ public class RecommendationDTO {
             SuggestionStatus suggestionStatus,
             List<SuggestionItem> suggestions,
             String errorCode,
-            List<String> errors
+            List<String> errors,
+            String requestId,
+            String message,
+            List<Warning> warnings
     ) {}
 
     @Builder
@@ -51,10 +61,18 @@ public class RecommendationDTO {
             ItemType itemType,
             Integer offsetDays,
             LocalDate displayDate,
+            LocalDateTime displayTime,
             String actionType,
             String targetType,
             String defaultTiming,
             Integer selectionRank,
-            String parentTempEventId
+            String parentTempEventId,
+            UUID candidateId,
+            String source,
+            Activity activity
     ) {}
+
+    public record Warning(String code, String message) {}
+
+    public record Activity(String activityId, String name, String description, String resolution) {}
 }

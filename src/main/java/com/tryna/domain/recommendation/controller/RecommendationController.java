@@ -6,9 +6,11 @@ import com.tryna.domain.recommendation.service.RecommendationService;
 import com.tryna.global.exception.AuthErrorCode;
 import com.tryna.global.exception.BusinessException;
 import com.tryna.global.response.ApiResponse;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -22,13 +24,13 @@ public class RecommendationController implements RecommendationControllerDocs {
     @PostMapping
     public ApiResponse<RecommendationDTO.RecommendationResDTO> getRecommendActionItems(
             Authentication authentication,
-            RecommendationDTO.RecommendationReqDTO request)
-    {
+            @Valid @RequestBody RecommendationDTO.RecommendationReqDTO request
+    ) {
         Long userId = extractUserId(authentication);
         return ApiResponse.success(
                 "D100_RECOMMENDATION_200",
                 "실행 항목 추천 파이프라인 호출에 성공하였습니다.",
-                recommendationService.recommend(request)
+                recommendationService.recommend(userId, request)
         );
     }
 

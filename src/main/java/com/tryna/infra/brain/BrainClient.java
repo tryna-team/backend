@@ -15,13 +15,16 @@ public class BrainClient {
     public static final String INTERNAL_API_KEY_HEADER = "X-Internal-Api-Key";
 
     private final RestTemplate restTemplate;
+    private final RestTemplate recommendationRestTemplate;
     private final BrainClientProperties properties;
 
     public BrainClient(
             @Qualifier("brainRestTemplate") RestTemplate restTemplate,
+            @Qualifier("brainRecommendationRestTemplate") RestTemplate recommendationRestTemplate,
             BrainClientProperties properties
     ) {
         this.restTemplate = restTemplate;
+        this.recommendationRestTemplate = recommendationRestTemplate;
         this.properties = properties;
     }
 
@@ -36,6 +39,25 @@ public class BrainClient {
     }
 
     public <T> ResponseEntity<T> exchange(
+            String path,
+            HttpMethod method,
+            HttpEntity<?> entity,
+            Class<T> responseType
+    ) {
+        return exchange(restTemplate, path, method, entity, responseType);
+    }
+
+    public <T> ResponseEntity<T> exchangeRecommendation(
+            String path,
+            HttpMethod method,
+            HttpEntity<?> entity,
+            Class<T> responseType
+    ) {
+        return exchange(recommendationRestTemplate, path, method, entity, responseType);
+    }
+
+    private <T> ResponseEntity<T> exchange(
+            RestTemplate client,
             String path,
             HttpMethod method,
             HttpEntity<?> entity,
@@ -56,7 +78,7 @@ public class BrainClient {
         }
 
         HttpEntity<?> requestEntity = new HttpEntity<>(body, headers);
-        return restTemplate.exchange(
+        return client.exchange(
                 properties.getBaseUrl() + path,
                 method,
                 requestEntity,

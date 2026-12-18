@@ -2,6 +2,7 @@ package com.tryna.domain.event.service;
 
 import com.tryna.domain.event.dto.EventParseRequest;
 import com.tryna.domain.event.dto.EventParseResponse;
+import com.tryna.domain.event.repository.EventPreviewRedisRepository;
 import com.tryna.global.exception.BusinessException;
 import com.tryna.global.exception.EventErrorCode;
 import com.tryna.infra.brain.BrainClient;
@@ -24,8 +25,9 @@ public class EventParseService {
     private static final String EVENT_PREVIEW_PATH = "/api/v1/event-previews";
 
     private final BrainClient brainClient;
+    private final EventPreviewRedisRepository previewRepository;
 
-    public EventParseResponse parseEvent(EventParseRequest request) {
+    public EventParseResponse parseEvent(long userId, EventParseRequest request) {
         validateEventTitle(request);
         EventParseRequest canonicalRequest = canonicalizeRequest(request);
 
@@ -42,17 +44,14 @@ public class EventParseService {
                 throw new BusinessException(EventErrorCode.C102_EVENT_PARSE_500);
             }
 
-            return withTempEventId(canonicalRequest, body);
+            validateResponseDraftRevision(canonicalRequest, body);
+            validateResponseTempEventId(canonicalRequest, body);
+            previewRepository.save(userId, canonicalRequest.eventTitle(), body);
+            return body;
         } catch (RestClientException e) {
             log.warn("Brain event preview API request failed. path={}", EVENT_PREVIEW_PATH, e);
             throw new BusinessException(EventErrorCode.C102_EVENT_PARSE_500);
         }
-    }
-
-    private EventParseResponse withTempEventId(EventParseRequest request, EventParseResponse response) {
-        validateResponseDraftRevision(request, response);
-        validateResponseTempEventId(request, response);
-        return response;
     }
 
     private EventParseRequest canonicalizeRequest(EventParseRequest request) {
