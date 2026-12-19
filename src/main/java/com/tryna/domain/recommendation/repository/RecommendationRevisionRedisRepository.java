@@ -2,6 +2,7 @@ package com.tryna.domain.recommendation.repository;
 
 import com.tryna.domain.recommendation.constants.RecommendationRedisKey;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Repository;
@@ -32,12 +33,8 @@ public class RecommendationRevisionRedisRepository {
 
     public boolean isLatest(long userId, String tempEventId, int draftRevision) {
         // 응답 수신 후에는 현재 사용자의 V3 revision만 확인한다.
-        return isLatest(RecommendationRedisKey.latestRevision(userId, tempEventId), draftRevision);
-    }
-
-    private boolean isLatest(String key, int draftRevision) {
-        String current = redisTemplate.opsForValue().get(key);
-        return current == null || draftRevision >= Integer.parseInt(current);
+        String current = redisTemplate.opsForValue().get(RecommendationRedisKey.latestRevision(userId, tempEventId));
+        return current != null && draftRevision == Integer.parseInt(current);
     }
 
     public boolean saveIfLatest(
@@ -46,11 +43,10 @@ public class RecommendationRevisionRedisRepository {
             Integer draftRevision
     ) {
         String key = RecommendationRedisKey.latestRevision(userId, tempEventId);
-        // V1/V3 혼재 운영 및 롤백 동안 기존 revision 값도 단조 증가시킨다.
-        // 과거 키에는 사용자 정보가 없어 이전 API 종료 전까지 호환성을 유지한다.
-        return isLatest(key, draftRevision)
-                && saveIfLatest(RecommendationRedisKey.legacyLatestRevision(tempEventId), draftRevision)
-                && saveIfLatest(key, draftRevision);
+        // 같은 사용자의 이전 응답을 먼저 무효화한 다음 V1 호환 키를 갱신한다.
+        // 앞선 갱신에 실패하면 다른 키를 변경하거나 해당 요청을 진행하지 않는다.
+        return saveIfLatest(key, draftRevision)
+                && saveIfLatest(RecommendationRedisKey.legacyLatestRevision(tempEventId), draftRevision);
     }
 
     private boolean saveIfLatest(String key, Integer draftRevision) {
@@ -61,6 +57,9 @@ public class RecommendationRevisionRedisRepository {
                 Long.toString(TTL_SECONDS)
         );
 
+        if (result == null) {
+            throw new DataAccessResourceFailureException("Draft revision write could not be confirmed");
+        }
         return Long.valueOf(1L).equals(result);
     }
 }

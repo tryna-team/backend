@@ -182,6 +182,43 @@ class RecommendationV3IntegrationTest {
     }
 
     @Test
+    void doesNotCallBrainWhenRevisionRegistrationFails() throws Exception {
+        when(revisions.saveIfLatest(42L, "tmp_001", 1))
+                .thenThrow(new RedisConnectionFailureException("Valkey unavailable"));
+
+        recommend(42L, 1).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.suggestionStatus").value("ERROR"))
+                .andExpect(jsonPath("$.data.errorCode").value("D100_REVISION_UNAVAILABLE"))
+                .andExpect(jsonPath("$.data.suggestions").isEmpty());
+        brain.verify();
+    }
+
+    @Test
+    void doesNotCallBrainWhenRevisionRegistrationIsRejected() throws Exception {
+        when(revisions.saveIfLatest(42L, "tmp_001", 1)).thenReturn(false);
+
+        recommend(42L, 1).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("STALE_DRAFT_REVISION_409"));
+        brain.verify();
+    }
+
+    @Test
+    void discardsBrainResponseWhenRevisionLookupFails() throws Exception {
+        brain.expect(requestTo(BRAIN_URL + BRAIN_RECOMMENDATIONS)).andRespond(httpRequest -> {
+            when(revisions.isLatest(42L, "tmp_001", 1))
+                    .thenThrow(new RedisConnectionFailureException("Valkey unavailable"));
+            return withSuccess(ready(body(httpRequest).path("requestId").asText(), 1), APPLICATION_JSON)
+                    .createResponse(httpRequest);
+        });
+
+        recommend(42L, 1).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.suggestionStatus").value("ERROR"))
+                .andExpect(jsonPath("$.data.errorCode").value("D100_REVISION_UNAVAILABLE"))
+                .andExpect(jsonPath("$.data.suggestions").isEmpty());
+        brain.verify();
+    }
+
+    @Test
     void returnsDateWithoutInventingExecutionTime() throws Exception {
         brain.expect(requestTo(BRAIN_URL + BRAIN_RECOMMENDATIONS)).andRespond(httpRequest -> {
             String requestId = body(httpRequest).path("requestId").asText();

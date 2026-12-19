@@ -56,6 +56,8 @@ public class RecommendationService {
             "D100_BRAIN_CONNECTION_FAILED";
     private static final String ERROR_INVALID_RESPONSE =
             "D100_BRAIN_INVALID_RESPONSE";
+    private static final String ERROR_REVISION_UNAVAILABLE =
+            "D100_REVISION_UNAVAILABLE";
 
     private final BrainClient brainClient;
     private final RecommendationRevisionRedisRepository revisionRepository;
@@ -65,15 +67,12 @@ public class RecommendationService {
             RecommendationDTO.RecommendationReqDTO request
     ) {
 
-        if (!registerLatestRevision(userId, request)) {
-            throw new BusinessException(
-                    RecommendationErrorCode.STALE_DRAFT_REVISION_409
-            );
-        }
-
         BrainRecommendationRequestV3 brainRequest = buildBrainRequest(userId, request);
         String requestId = brainRequest.requestId();
         try {
+            if (!revisionRepository.saveIfLatest(userId, request.tempEventId(), request.draftRevision())) {
+                throw new BusinessException(RecommendationErrorCode.STALE_DRAFT_REVISION_409);
+            }
             HttpHeaders headers = new HttpHeaders();
             headers.setContentType(MediaType.APPLICATION_JSON);
 
@@ -85,7 +84,9 @@ public class RecommendationService {
                             BrainRecommendationResponseV3.class
                     );
 
-            validateLatestRevision(userId, request);
+            if (!revisionRepository.isLatest(userId, request.tempEventId(), request.draftRevision())) {
+                throw new BusinessException(RecommendationErrorCode.STALE_DRAFT_REVISION_409);
+            }
             BrainRecommendationResponseV3 body = response.getBody();
 
             if (body == null) {
@@ -123,6 +124,11 @@ public class RecommendationService {
             }
 
             return mapResponse(request, body);
+        } catch (DataAccessException e) {
+            log.warn("Recommendation revision registration or lookup failed. tempEventId={}, draftRevision={}",
+                    request.tempEventId(), request.draftRevision(), e);
+            return fallbackResponse(request, requestId, ERROR_REVISION_UNAVAILABLE,
+                    "추천 요청의 최신 상태를 확인하지 못했습니다.");
         } catch (HttpClientErrorException.Conflict e) {
             if (isStaleRevisionResponse(e)) {
                 log.info(
@@ -265,16 +271,6 @@ public class RecommendationService {
         );
     }
 
-    private void validateLatestRevision(long userId, RecommendationDTO.RecommendationReqDTO request) {
-        try {
-            if (!revisionRepository.isLatest(userId, request.tempEventId(), request.draftRevision())) {
-                throw new BusinessException(RecommendationErrorCode.STALE_DRAFT_REVISION_409);
-            }
-        } catch (DataAccessException e) {
-            log.warn("Latest draft revision lookup failed. draftRevision={}", request.draftRevision(), e);
-        }
-    }
-
     private RecommendationDTO.RecommendationResDTO mapResponse(
             RecommendationDTO.RecommendationReqDTO request,
             BrainRecommendationResponseV3 response
@@ -355,29 +351,6 @@ public class RecommendationService {
                         activity.activityId(), activity.name(), activity.description(),
                         activity.resolution() == null ? null : activity.resolution().name()))
                 .build();
-    }
-
-    private boolean registerLatestRevision(
-            long userId,
-            RecommendationDTO.RecommendationReqDTO request
-    ) {
-        try {
-            return revisionRepository.saveIfLatest(
-                    userId,
-                    request.tempEventId(),
-                    request.draftRevision()
-            );
-        } catch (DataAccessException e) {
-            log.warn(
-                    "Latest draft revision update failed; continuing request. " +
-                            "tempEventId={}, draftRevision={}",
-                    request.tempEventId(),
-                    request.draftRevision(),
-                    e
-            );
-
-            return true;
-        }
     }
 
     // Brain 추천 처리 실패 시 ERROR 상태의 대체 응답 생성
