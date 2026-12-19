@@ -31,8 +31,8 @@ public class RecommendationRevisionRedisRepository {
     private final StringRedisTemplate redisTemplate;
 
     public boolean isLatest(long userId, String tempEventId, int draftRevision) {
-        return isLatest(RecommendationRedisKey.latestRevision(userId, tempEventId), draftRevision)
-                && isLatest(RecommendationRedisKey.legacyLatestRevision(tempEventId), draftRevision);
+        // 응답 수신 후에는 현재 사용자의 V3 revision만 확인한다.
+        return isLatest(RecommendationRedisKey.latestRevision(userId, tempEventId), draftRevision);
     }
 
     private boolean isLatest(String key, int draftRevision) {

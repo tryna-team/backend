@@ -34,8 +34,8 @@ public class EventController implements EventControllerDocs {
             Authentication authentication,
             @Valid @RequestBody EventParseRequest request
     ) {
-        Long userId = extractUserId(authentication);
-        EventParseResponse response = eventParseService.parseEvent(userId, request);
+        extractUserId(authentication);
+        EventParseResponse response = eventParseService.parseEvent(request);
         return ApiResponse.success(
                 "C103_EVENT_PREVIEW_200",
                 "일정 생성 미리보기 후보 조회에 성공했습니다.",

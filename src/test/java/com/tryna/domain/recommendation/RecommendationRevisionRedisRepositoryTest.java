@@ -44,7 +44,6 @@ class RecommendationRevisionRedisRepositoryTest {
                 .thenReturn(0L);
 
         assertThat(repository.saveIfLatest(USER_ID, DRAFT_ID, 4)).isFalse();
-        assertThat(repository.isLatest(USER_ID, DRAFT_ID, 4)).isFalse();
         verify(redis, never()).execute(any(RedisScript.class), eq(List.of(SCOPED_KEY)), any(), any());
     }
 
@@ -61,8 +60,11 @@ class RecommendationRevisionRedisRepositoryTest {
 
         when(values.get(SCOPED_KEY)).thenReturn("6");
         when(values.get(LEGACY_KEY)).thenReturn("7");
+        assertThat(repository.isLatest(USER_ID, DRAFT_ID, 6)).isTrue();
+        verify(values, never()).get(LEGACY_KEY);
+
+        when(values.get(SCOPED_KEY)).thenReturn("7");
         assertThat(repository.isLatest(USER_ID, DRAFT_ID, 6)).isFalse();
-        assertThat(repository.isLatest(USER_ID, DRAFT_ID, 7)).isTrue();
     }
 
     @Test

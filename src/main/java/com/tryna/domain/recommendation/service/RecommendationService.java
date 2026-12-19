@@ -2,7 +2,6 @@ package com.tryna.domain.recommendation.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tryna.domain.action.enums.ItemType;
-import com.tryna.domain.event.repository.EventPreviewRedisRepository;
 import com.tryna.domain.recommendation.dto.RecommendationDTO;
 import com.tryna.domain.recommendation.enums.SuggestionStatus;
 import com.tryna.domain.recommendation.repository.RecommendationRevisionRedisRepository;
@@ -22,6 +21,7 @@ import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.HttpServerErrorException;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClientException;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.io.IOException;
 import java.time.temporal.ChronoUnit;
@@ -37,6 +37,7 @@ import java.util.UUID;
 public class RecommendationService {
 
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
+    private static final JsonMapper REQUEST_MAPPER = JsonMapper.builder().build();
     private static final String RECOMMENDATION_PATH =
             "/api/v3/recommendations";
     private static final String ERROR_RESPONSE_BODY_MISSING =
@@ -58,7 +59,6 @@ public class RecommendationService {
 
     private final BrainClient brainClient;
     private final RecommendationRevisionRedisRepository revisionRepository;
-    private final EventPreviewRedisRepository previewRepository;
 
     public RecommendationDTO.RecommendationResDTO recommend(
             long userId,
@@ -241,17 +241,6 @@ public class RecommendationService {
     }
 
     private BrainRecommendationRequestV3 buildBrainRequest(long userId, RecommendationDTO.RecommendationReqDTO request) {
-        EventPreviewRedisRepository.Snapshot snapshot = previewRepository.find(
-                userId, request.tempEventId(), request.draftRevision()
-        );
-        String originalText = request.originalText();
-        if (snapshot != null && StringUtils.hasText(originalText)
-                && !Objects.equals(originalText, snapshot.originalText())) {
-            snapshot = null;
-        }
-        if (!StringUtils.hasText(originalText) && snapshot != null) {
-            originalText = snapshot.originalText();
-        }
         boolean isAllDay = request.isAllDay() != null ? request.isAllDay()
                 : request.startTimeCandidate() == null && request.endTimeCandidate() == null;
         BrainRecommendationRequestV3.EventInput event = new BrainRecommendationRequestV3.EventInput(
@@ -259,12 +248,20 @@ public class RecommendationService {
                 request.endDateCandidate(), request.endTimeCandidate(), isAllDay,
                 request.placeCandidate(), request.description()
         );
-        String requestId = StringUtils.hasText(request.requestId())
-                ? request.requestId().trim() : UUID.randomUUID().toString();
+        String ownerId = Long.toString(userId);
+        String requestId = request.requestId();
+        if (StringUtils.hasText(requestId)) {
+            return new BrainRecommendationRequestV3(
+                    requestId.trim(), ownerId, request.tempEventId(), request.draftRevision(), request.originalText(), event
+            );
+        }
+        BrainRecommendationRequestV3 requestWithoutId = new BrainRecommendationRequestV3(
+                null, ownerId, request.tempEventId(), request.draftRevision(), request.originalText(), event
+        );
+        // 기존 프론트에서 requestId 없이 동일한 추천 요청을 재전송해도 지식 저장 요청 ID를 재사용한다.
+        requestId = UUID.nameUUIDFromBytes(REQUEST_MAPPER.writeValueAsBytes(requestWithoutId)).toString();
         return new BrainRecommendationRequestV3(
-                requestId, Long.toString(userId), request.tempEventId(), request.draftRevision(),
-                originalText, event,
-                BrainRecommendationRequestV3.PreviewSnapshot.from(snapshot == null ? null : snapshot.preview())
+                requestId, ownerId, request.tempEventId(), request.draftRevision(), request.originalText(), event
         );
     }
 

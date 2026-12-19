@@ -11,7 +11,6 @@ import jakarta.validation.constraints.NotNull;
 import lombok.Builder;
 
 import java.time.LocalDate;
-import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.util.List;
 import java.util.UUID;
@@ -39,6 +38,7 @@ public class RecommendationDTO {
             List<String> embeddingWords,
             Boolean isAllDay,
             String originalText,
+            @Schema(description = "동일 요청 재전송 시 재사용하는 ID. 요청 내용이 변경되면 새 ID를 사용합니다. 생략 가능.")
             String requestId
     ) {}
 
@@ -63,7 +63,6 @@ public class RecommendationDTO {
             ItemType itemType,
             Integer offsetDays,
             LocalDate displayDate,
-            LocalDateTime displayTime,
             String actionType,
             String targetType,
             String defaultTiming,

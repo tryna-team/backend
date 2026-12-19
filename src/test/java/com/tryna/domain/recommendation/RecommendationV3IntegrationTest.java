@@ -3,7 +3,6 @@ package com.tryna.domain.recommendation;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tryna.domain.event.controller.EventController;
-import com.tryna.domain.event.repository.EventPreviewRedisRepository;
 import com.tryna.domain.event.service.EventParseService;
 import com.tryna.domain.recommendation.controller.RecommendationController;
 import com.tryna.domain.recommendation.repository.RecommendationRevisionRedisRepository;
@@ -15,9 +14,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.data.redis.core.ValueOperations;
-import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.http.HttpRequest;
 import org.springframework.mock.http.client.MockClientHttpRequest;
@@ -29,17 +25,15 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.client.RestTemplate;
 
 import java.io.IOException;
-import java.util.HashMap;
+import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyList;
-import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.http.HttpMethod.POST;
 import static org.springframework.http.MediaType.APPLICATION_JSON;
@@ -62,25 +56,11 @@ class RecommendationV3IntegrationTest {
 
     private MockMvc mvc;
     private MockRestServiceServer brain;
-    private StringRedisTemplate redis;
+    private RecommendationRevisionRedisRepository revisions;
 
     @BeforeEach
     void setUp() {
-        redis = mock(StringRedisTemplate.class);
-        @SuppressWarnings("unchecked")
-        ValueOperations<String, String> values = mock(ValueOperations.class);
-        Map<String, String> snapshots = new HashMap<>();
-        when(redis.opsForValue()).thenReturn(values);
-        when(values.get(anyString())).thenAnswer(invocation -> snapshots.get(invocation.getArgument(0)));
-        when(redis.execute(any(RedisScript.class), anyList(), anyString(), anyString()))
-                .thenAnswer(invocation -> {
-                    List<String> keys = invocation.getArgument(1);
-                    String incoming = invocation.getArgument(2);
-                    return snapshots.computeIfAbsent(keys.getFirst(), key -> incoming);
-                });
-        EventPreviewRedisRepository previews = new EventPreviewRedisRepository(redis);
-
-        RecommendationRevisionRedisRepository revisions = mock(RecommendationRevisionRedisRepository.class);
+        revisions = mock(RecommendationRevisionRedisRepository.class);
         when(revisions.saveIfLatest(any(Long.class), eq("tmp_001"), any(Integer.class))).thenReturn(true);
         when(revisions.isLatest(any(Long.class), eq("tmp_001"), any(Integer.class))).thenReturn(true);
 
@@ -92,13 +72,13 @@ class RecommendationV3IntegrationTest {
         BrainClient brainClient = new BrainClient(restTemplate, restTemplate, properties);
 
         mvc = MockMvcBuilders.standaloneSetup(
-                new EventController(null, null, new EventParseService(brainClient, previews), null, null),
-                new RecommendationController(new RecommendationService(brainClient, revisions, previews))
+                new EventController(null, null, new EventParseService(brainClient), null, null),
+                new RecommendationController(new RecommendationService(brainClient, revisions))
         ).setControllerAdvice(new GlobalExceptionHandler()).build();
     }
 
     @Test
-    void sendsMatchingPreviewWithEditedEventAndReceivesReadyCandidate() throws Exception {
+    void sendsEditedEventWithOriginalTextAndReceivesReadyCandidate() throws Exception {
         expectPreview();
         brain.expect(requestTo(BRAIN_URL + BRAIN_RECOMMENDATIONS))
                 .andExpect(method(POST))
@@ -114,15 +94,13 @@ class RecommendationV3IntegrationTest {
                     assertThat(request.has("timezone") || request.path("event").has("timezone")).isFalse();
                     assertThat(request.has("history")).isFalse();
                     assertThat(request.has("allowCommonKnowledgeProposal")).isFalse();
-                    assertThat(request.at("/parsingResult/tempEventId").asText()).isEqualTo("tmp_001");
-                    assertThat(request.at("/parsingResult/draftRevision").asInt()).isEqualTo(1);
-                    assertThat(request.at("/parsingResult/startTime").asText()).isEqualTo("15:00:00");
+                    assertThat(request.has("parsingResult")).isFalse();
                     return withSuccess(ready(request.path("requestId").asText(), 1), APPLICATION_JSON)
                             .createResponse(httpRequest);
                 });
 
         parsePreview();
-        recommend(42L, 1).andExpect(status().isOk())
+        recommend(42L, 1, null, "내일 오후 3시 온라인 팀플 회의").andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.suggestionStatus").value("READY"))
                 .andExpect(jsonPath("$.data.suggestions[0].candidateId").value(CANDIDATE_ID))
                 .andExpect(jsonPath("$.data.suggestions[0].displayText").value("회의 접속 링크 확인하기"))
@@ -132,58 +110,74 @@ class RecommendationV3IntegrationTest {
     }
 
     @Test
-    void omitsParsingResultForDifferentRevisionOrOwner() throws Exception {
-        expectPreview();
-        expectEmptyPreview(42L, 2);
-        expectEmptyPreview(43L, 1);
-
-        parsePreview();
-        recommend(42L, 2).andExpect(status().isOk()).andExpect(jsonPath("$.data.suggestionStatus").value("READY"));
-        recommend(43L, 1).andExpect(status().isOk()).andExpect(jsonPath("$.data.suggestionStatus").value("READY"));
-        brain.verify();
-    }
-
-    @Test
-    void keepsFirstPreviewAndRejectsDifferentInputsForTheSameRevision() throws Exception {
+    void repeatedPreviewsDoNotOverrideTheCurrentRecommendationEvent() throws Exception {
         expectPreview("15:00:00");
         expectPreview("17:00:00");
-        expectPreview("18:00:00");
-        expectPreview("19:00:00");
-        expectSelectedPreview("첫 번째 회의 입력", "15:00:00");
+        brain.expect(requestTo(BRAIN_URL + BRAIN_RECOMMENDATIONS)).andRespond(httpRequest -> {
+            JsonNode request = body(httpRequest);
+            assertThat(request.at("/event/startTime").asText()).isEqualTo("16:30:00");
+            assertThat(request.has("parsingResult")).isFalse();
+            return withSuccess(ready(request.path("requestId").asText(), 1), APPLICATION_JSON)
+                    .createResponse(httpRequest);
+        });
 
         parsePreview("첫 번째 회의 입력", "2026-11-27").andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.startTime").value("15:00:00"));
-        parsePreview("두 번째 회의 입력", "2026-11-27").andExpect(status().isConflict())
-                .andExpect(jsonPath("$.code").value("C103_DRAFT_REVISION_CONFLICT_409"));
-        parsePreview("첫 번째 회의 입력", "2026-11-28").andExpect(status().isConflict());
-        parsePreview("첫 번째 회의 입력", "2026-11-27").andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.startTime").value("15:00:00"));
+        parsePreview("두 번째 회의 입력", "2026-11-27").andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.startTime").value("17:00:00"));
         recommend(42L, 1).andExpect(status().isOk());
         brain.verify();
     }
 
     @Test
-    void rejectsPreviewWhenRedisCannotBindRevision() throws Exception {
+    void previewSucceedsWithoutAccessingRedis() throws Exception {
         expectPreview();
-        when(redis.execute(any(RedisScript.class), anyList(), anyString(), anyString()))
+        when(revisions.saveIfLatest(any(Long.class), eq("tmp_001"), any(Integer.class)))
                 .thenThrow(new RedisConnectionFailureException("Redis unavailable"));
-        parsePreview("회의 입력", "2026-11-27").andExpect(status().isInternalServerError())
-                .andExpect(jsonPath("$.code").value("C102_EVENT_PARSE_500"));
+        parsePreview("회의 입력", "2026-11-27").andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.startTime").value("15:00:00"));
+        verifyNoInteractions(revisions);
         brain.verify();
     }
 
     @Test
-    void omitsCachedPreviewWhenProvidedOriginalTextDiffers() throws Exception {
+    void omitsPreviewWhenCallerUsesExistingRequestWithoutParsingResult() throws Exception {
         expectPreview();
         brain.expect(requestTo(BRAIN_URL + BRAIN_RECOMMENDATIONS)).andRespond(httpRequest -> {
             JsonNode request = body(httpRequest);
-            assertThat(request.path("originalText").asText()).isEqualTo("변경한 원문");
+            assertThat(request.path("originalText").isNull()).isTrue();
             assertThat(request.has("parsingResult")).isFalse();
+            assertThat(request.at("/event/title").asText()).isEqualTo("온라인 팀 회의");
             return withSuccess(ready(request.path("requestId").asText(), 1), APPLICATION_JSON)
                     .createResponse(httpRequest);
         });
         parsePreview();
-        recommend(42L, 1, null, "변경한 원문").andExpect(status().isOk());
+        mvc.perform(post(SPRING_RECOMMENDATIONS)
+                        .principal(new UsernamePasswordAuthenticationToken(42L, null, List.of()))
+                        .contentType(APPLICATION_JSON)
+                        .content("""
+                                {"tempEventId":"tmp_001","draftRevision":1,"eventTitle":"온라인 팀 회의",
+                                 "sourceType":"USER_NATURAL_LANGUAGE","startDateCandidate":"2026-11-27",
+                                 "startTimeCandidate":"16:30:00","endDateCandidate":null,"endTimeCandidate":null,
+                                 "startDateSource":"RELATIVE_EXPRESSION","placeCandidate":null,
+                                 "description":null,"embeddingWords":["온라인","회의"]}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.suggestionStatus").value("READY"))
+                .andExpect(jsonPath("$.data.suggestions[0].displayText").value("회의 접속 링크 확인하기"))
+                .andExpect(jsonPath("$.data.suggestions[0].sourceCode").value(nullValue()));
+        brain.verify();
+    }
+
+    @Test
+    void rejectsResponseWhenOwnersRevisionAdvancesDuringBrainCall() throws Exception {
+        brain.expect(requestTo(BRAIN_URL + BRAIN_RECOMMENDATIONS)).andRespond(httpRequest -> {
+            when(revisions.isLatest(42L, "tmp_001", 1)).thenReturn(false);
+            return withSuccess(ready(body(httpRequest).path("requestId").asText(), 1), APPLICATION_JSON)
+                    .createResponse(httpRequest);
+        });
+        recommend(42L, 1).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("STALE_DRAFT_REVISION_409"));
         brain.verify();
     }
 
@@ -198,7 +192,7 @@ class RecommendationV3IntegrationTest {
                 .andExpect(jsonPath("$.data.suggestions[0].itemType").value("TIMED_ACTION"))
                 .andExpect(jsonPath("$.data.suggestions[0].displayDate").value("2026-11-26"))
                 .andExpect(jsonPath("$.data.suggestions[0].offsetDays").value(-1))
-                .andExpect(jsonPath("$.data.suggestions[0].displayTime").value(nullValue()))
+                .andExpect(jsonPath("$.data.suggestions[0].displayTime").doesNotHaveJsonPath())
                 .andExpect(jsonPath("$.data.suggestions[0].sourceCode").value(nullValue()));
         brain.verify();
     }
@@ -270,6 +264,30 @@ class RecommendationV3IntegrationTest {
     }
 
     @Test
+    void generatesStableRequestIdForExistingClientsAndChangesItWhenRequestDataChanges() throws Exception {
+        List<String> generatedIds = new ArrayList<>();
+        brain.expect(org.springframework.test.web.client.ExpectedCount.times(5), requestTo(BRAIN_URL + BRAIN_RECOMMENDATIONS))
+                .andRespond(httpRequest -> {
+                    JsonNode request = body(httpRequest);
+                    String requestId = request.path("requestId").asText();
+                    generatedIds.add(requestId);
+                    return withSuccess(ready(requestId, request.path("draftRevision").asInt()), APPLICATION_JSON)
+                            .createResponse(httpRequest);
+                });
+
+        recommend(42L, 1).andExpect(status().isOk());
+        recommend(42L, 1).andExpect(status().isOk());
+        recommend(42L, 1, null, "수정된 원문").andExpect(status().isOk());
+        recommend(42L, 2).andExpect(status().isOk());
+        recommend(43L, 1).andExpect(status().isOk());
+
+        assertThat(generatedIds.get(0)).isEqualTo(generatedIds.get(1));
+        assertThat(List.of(generatedIds.get(0), generatedIds.get(2), generatedIds.get(3), generatedIds.get(4)))
+                .doesNotHaveDuplicates();
+        brain.verify();
+    }
+
+    @Test
     void rejectsReadyResponseForDifferentRequestId() throws Exception {
         brain.expect(requestTo(BRAIN_URL + BRAIN_RECOMMENDATIONS)).andRespond(withSuccess(
                 ready("8e01f4dc-f462-40ba-837c-27af52fbd111", 1), APPLICATION_JSON
@@ -294,27 +312,6 @@ class RecommendationV3IntegrationTest {
                          "toEmbedding":["온라인","회의"],"isAllDayCandidate":false,
                          "needsConfirmation":false,"warnings":[]}
                         """.formatted(startTime), APPLICATION_JSON));
-    }
-
-    private void expectSelectedPreview(String originalText, String startTime) {
-        brain.expect(requestTo(BRAIN_URL + BRAIN_RECOMMENDATIONS)).andRespond(httpRequest -> {
-            JsonNode request = body(httpRequest);
-            assertThat(request.path("originalText").asText()).isEqualTo(originalText);
-            assertThat(request.at("/parsingResult/startTime").asText()).isEqualTo(startTime);
-            return withSuccess(ready(request.path("requestId").asText(), 1), APPLICATION_JSON)
-                    .createResponse(httpRequest);
-        });
-    }
-
-    private void expectEmptyPreview(long ownerId, int revision) {
-        brain.expect(requestTo(BRAIN_URL + BRAIN_RECOMMENDATIONS)).andRespond(httpRequest -> {
-            JsonNode request = body(httpRequest);
-            assertThat(request.path("ownerId").asText()).isEqualTo(Long.toString(ownerId));
-            assertThat(request.has("parsingResult")).isFalse();
-            assertThat(request.path("originalText").isNull()).isTrue();
-            return withSuccess(ready(request.path("requestId").asText(), revision), APPLICATION_JSON)
-                    .createResponse(httpRequest);
-        });
     }
 
     private void parsePreview() throws Exception {
