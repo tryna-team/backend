@@ -43,16 +43,18 @@ class RecommendationRevisionRedisRepositoryTest {
     }
 
     @Test
-    void rejectsOlderRevisionFromLegacyKeyDuringCutover() {
+    void acceptsCurrentOwnerRevisionEvenWhenLegacyKeyIsNewer() {
         when(redis.execute(any(RedisScript.class), eq(List.of(SCOPED_KEY)), eq("4"), eq("86400")))
                 .thenReturn(1L);
         when(redis.execute(any(RedisScript.class), eq(List.of(LEGACY_KEY)), eq("4"), eq("86400")))
                 .thenReturn(0L);
 
-        assertThat(repository.saveIfLatest(USER_ID, DRAFT_ID, 4)).isFalse();
+        assertThat(repository.saveIfLatest(USER_ID, DRAFT_ID, 4)).isTrue();
         InOrder order = inOrder(redis);
         order.verify(redis).execute(any(RedisScript.class), eq(List.of(SCOPED_KEY)), eq("4"), eq("86400"));
         order.verify(redis).execute(any(RedisScript.class), eq(List.of(LEGACY_KEY)), eq("4"), eq("86400"));
+        when(values.get(SCOPED_KEY)).thenReturn("4");
+        assertThat(repository.isLatest(USER_ID, DRAFT_ID, 4)).isTrue();
     }
 
     @Test
@@ -112,8 +114,7 @@ class RecommendationRevisionRedisRepositoryTest {
         when(redis.execute(any(RedisScript.class), eq(List.of(LEGACY_KEY)), eq("6"), eq("86400")))
                 .thenThrow(new RedisConnectionFailureException("Valkey unavailable"));
 
-        assertThatThrownBy(() -> repository.saveIfLatest(USER_ID, DRAFT_ID, 6))
-                .isInstanceOf(RedisConnectionFailureException.class);
+        assertThat(repository.saveIfLatest(USER_ID, DRAFT_ID, 6)).isTrue();
         when(values.get(SCOPED_KEY)).thenReturn("6");
         assertThat(repository.isLatest(USER_ID, DRAFT_ID, 5)).isFalse();
         assertThat(repository.isLatest(USER_ID, DRAFT_ID, 6)).isTrue();

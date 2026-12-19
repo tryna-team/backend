@@ -2,6 +2,8 @@ package com.tryna.domain.recommendation.repository;
 
 import com.tryna.domain.recommendation.constants.RecommendationRedisKey;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
@@ -12,6 +14,7 @@ import java.util.List;
 
 @Repository
 @RequiredArgsConstructor
+@Slf4j
 public class RecommendationRevisionRedisRepository {
 
     private static final long TTL_SECONDS = Duration.ofHours(24).toSeconds();
@@ -43,10 +46,18 @@ public class RecommendationRevisionRedisRepository {
             Integer draftRevision
     ) {
         String key = RecommendationRedisKey.latestRevision(userId, tempEventId);
-        // 같은 사용자의 이전 응답을 먼저 무효화한 다음 V1 호환 키를 갱신한다.
-        // 앞선 갱신에 실패하면 다른 키를 변경하거나 해당 요청을 진행하지 않는다.
-        return saveIfLatest(key, draftRevision)
-                && saveIfLatest(RecommendationRedisKey.legacyLatestRevision(tempEventId), draftRevision);
+        if (!saveIfLatest(key, draftRevision)) {
+            return false;
+        }
+
+        // V1 호환 키는 단조 증가만 유지하며 V3 요청의 허용 여부는 사용자별 키로 결정한다.
+        try {
+            saveIfLatest(RecommendationRedisKey.legacyLatestRevision(tempEventId), draftRevision);
+        } catch (DataAccessException e) {
+            log.warn("Legacy draft revision update failed. tempEventId={}, draftRevision={}",
+                    tempEventId, draftRevision, e);
+        }
+        return true;
     }
 
     private boolean saveIfLatest(String key, Integer draftRevision) {
