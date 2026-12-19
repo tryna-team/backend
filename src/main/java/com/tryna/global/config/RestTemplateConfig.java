@@ -30,4 +30,13 @@ public class RestTemplateConfig {
 
         return new RestTemplate(factory);
     }
+
+    @Bean("brainRecommendationRestTemplate")
+    public RestTemplate brainRecommendationRestTemplate() {
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(3000);
+        // Brain V3의 LLM 기본 제한 시간(20초)과 그래프 처리를 고려한다.
+        factory.setReadTimeout(30000);
+        return new RestTemplate(factory);
+    }
 }
