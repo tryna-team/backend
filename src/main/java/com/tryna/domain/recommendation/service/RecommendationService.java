@@ -24,6 +24,7 @@ import org.springframework.web.client.RestClientException;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.io.IOException;
+import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
@@ -249,9 +250,13 @@ public class RecommendationService {
     private BrainRecommendationRequestV3 buildBrainRequest(long userId, RecommendationDTO.RecommendationReqDTO request) {
         boolean isAllDay = request.isAllDay() != null ? request.isAllDay()
                 : request.startTimeCandidate() == null && request.endTimeCandidate() == null;
+        LocalDate endDate = request.endDateCandidate();
+        if (endDate == null && request.endTimeCandidate() != null) {
+            endDate = request.startDateCandidate();
+        }
         BrainRecommendationRequestV3.EventInput event = new BrainRecommendationRequestV3.EventInput(
                 request.eventTitle(), request.startDateCandidate(), request.startTimeCandidate(),
-                request.endDateCandidate(), request.endTimeCandidate(), isAllDay,
+                endDate, request.endTimeCandidate(), isAllDay,
                 request.placeCandidate(), request.description()
         );
         String ownerId = Long.toString(userId);
