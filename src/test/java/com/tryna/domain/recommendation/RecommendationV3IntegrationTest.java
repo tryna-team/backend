@@ -13,6 +13,7 @@ import com.tryna.infra.brain.BrainClient;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.http.HttpRequest;
@@ -178,6 +179,31 @@ class RecommendationV3IntegrationTest {
         });
         recommend(42L, 1).andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("STALE_DRAFT_REVISION_409"));
+        brain.verify();
+    }
+
+    @ParameterizedTest
+    @CsvSource({",2026-11-27", "2026-11-28,2026-11-28"})
+    void sendsEndDateForTimeRange(String endDateCandidate, String expectedEndDate) throws Exception {
+        brain.expect(requestTo(BRAIN_URL + BRAIN_RECOMMENDATIONS)).andRespond(httpRequest -> {
+            JsonNode request = body(httpRequest);
+            assertThat(request.at("/event/startDate").asText()).isEqualTo("2026-11-27");
+            assertThat(request.at("/event/startTime").asText()).isEqualTo("15:00:00");
+            assertThat(request.at("/event/endDate").asText()).isEqualTo(expectedEndDate);
+            assertThat(request.at("/event/endTime").asText()).isEqualTo("16:00:00");
+            return withSuccess(ready(request.path("requestId").asText(), 1), APPLICATION_JSON)
+                    .createResponse(httpRequest);
+        });
+        mvc.perform(post(SPRING_RECOMMENDATIONS)
+                        .principal(new UsernamePasswordAuthenticationToken(42L, null, List.of()))
+                        .contentType(APPLICATION_JSON)
+                        .content("""
+                                {"tempEventId":"tmp_001","draftRevision":1,"eventTitle":"금요일 3시부터 4시까지 팀플 회의",
+                                 "sourceType":"USER_NATURAL_LANGUAGE","startDateCandidate":"2026-11-27",
+                                 "startTimeCandidate":"15:00:00","endDateCandidate":%s,"endTimeCandidate":"16:00:00"}
+                                """.formatted(JSON.writeValueAsString(endDateCandidate))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.suggestionStatus").value("READY"));
         brain.verify();
     }
 
